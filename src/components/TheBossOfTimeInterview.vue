@@ -231,23 +231,14 @@
 
       <!-- Submit Button -->
       <div class="submit-row">
-        <button type="submit" class="btn btn-primary">
-          Xem lại câu trả lời của tôi
+        <button type="submit" class="btn btn-primary" :disabled="isSubmitting">
+          {{ isSubmitting ? 'Đang gửi...' : 'Gửi câu trả lời' }}
         </button>
+        <div v-if="submitMessage" :class="['submit-message', submitStatus]">
+          {{ submitMessage }}
+        </div>
       </div>
     </form>
-
-    <!-- RESULT PANEL -->
-    <div v-if="showResult" class="panel" id="result">
-      <div class="q-title" style="margin-bottom: 12px">Tóm tắt câu trả lời của bạn</div>
-      <div class="result-summary" v-html="resultBody"></div>
-      <div class="result-actions">
-        <button class="btn btn-ghost" @click="copyResult">
-          {{ copyFeedback ? 'Đã sao chép!' : 'Sao chép kết quả' }}
-        </button>
-        <button class="btn btn-ghost" @click="resetForm">Làm lại</button>
-      </div>
-    </div>
 
     <!-- QUOTE SECTION -->
     <div class="quote-band" id="quote">
@@ -279,7 +270,7 @@
     </div>
 
     <!-- FOOTER -->
-    <footer>THE BOSS OF TIME — bảng phỏng vấn cá nhân, điền &amp; lưu lại cho riêng bạn.</footer>
+    <footer>THE BOSS OF TIME — bảng phỏng vấn cá nhân, điền &amp; gửi kết quả.</footer>
   </div>
 </template>
 
@@ -340,9 +331,9 @@ const formData = ref({
   q5: ['', '', ''],
 })
 
-const showResult = ref(false)
-const resultBody = ref('')
-const copyFeedback = ref(false)
+const isSubmitting = ref(false)
+const submitMessage = ref('')
+const submitStatus = ref('')
 
 // Computed properties
 const totalHours = computed(() => {
@@ -409,88 +400,107 @@ const scrollTo = (id) => {
   }
 }
 
-const submitForm = () => {
-  const hoten = formData.value.hoten.trim() || '(chưa nhập tên)'
-  const tuoi = formData.value.tuoi
+const submitForm = async () => {
+  if (!formData.value.hoten.trim()) {
+    submitMessage.value = '⚠️ Vui lòng nhập tên của bạn'
+    submitStatus.value = 'error'
+    return
+  }
 
-  const wheelLines = categories.value
-    .map(c => `${c.name}: <b>${formData.value.wheel[c.key]} giờ</b>`)
-    .join(' · ')
+  isSubmitting.value = true
+  submitMessage.value = ''
+  submitStatus.value = ''
 
-  const rankLines = formData.value.rankOrder.length
-    ? formData.value.rankOrder
-        .map((k, i) => `${i + 1}. ${rankItems.value.find(r => r.key === k).name}`)
-        .join('<br>')
-    : '<i>Chưa xếp thứ tự</i>'
-
-  const checkLines = checkItems.value
-    .filter(it => formData.value.checklist[it.key].checked)
-    .map(it => {
-      const note = formData.value.checklist[it.key].note.trim()
-      return `✓ ${it.label}${note ? ` — ${note}` : ''}`
-    })
-    .join('<br>') || '<i>Chưa chọn mục nào</i>'
-
-  const q4 = formData.value.q4.filter(v => v.trim())
-  const q5 = formData.value.q5.filter(v => v.trim())
-
-  resultBody.value = `
-    <p><b>${hoten}</b>${tuoi ? ` · ${tuoi} tuổi` : ''}</p>
-    <p><b>1. Phân bổ 24 giờ:</b><br>${wheelLines}</p>
-    <p><b>2. Thứ tự ưu tiên:</b><br>${rankLines}</p>
-    <p><b>3. Cách quản lý thời gian:</b><br>${checkLines}</p>
-    <p><b>4. Điều ngăn cản:</b><br>${
-      q4.length ? q4.map(t => '• ' + t).join('<br>') : '<i>Chưa nhập</i>'
-    }</p>
-    <p><b>5. Hướng khắc phục:</b><br>${
-      q5.length ? q5.map(t => '• ' + t).join('<br>') : '<i>Chưa nhập</i>'
-    }</p>
-  `
-
-  showResult.value = true
-  setTimeout(() => {
-    scrollTo('result')
-  }, 0)
-}
-
-const copyResult = async () => {
-  const text = document.getElementById('result').innerText
   try {
-    await navigator.clipboard.writeText(text)
-    copyFeedback.value = true
-    setTimeout(() => {
-      copyFeedback.value = false
-    }, 1600)
-  } catch (err) {
-    console.error('Failed to copy:', err)
-  }
-}
+    // Prepare data for Formspree
+    const formBody = new FormData()
+    
+    formBody.append('Họ tên', formData.value.hoten)
+    if (formData.value.tuoi) {
+      formBody.append('Tuổi', formData.value.tuoi)
+    }
+    
+    // Q1: Wheel
+    formBody.append('Q1: Phân bổ 24 giờ', 
+      categories.value
+        .map(c => `${c.name}: ${formData.value.wheel[c.key]} giờ`)
+        .join(' | ')
+    )
+    
+    // Q2: Ranking
+    const rankLines = formData.value.rankOrder.length
+      ? formData.value.rankOrder
+          .map((k, i) => `${i + 1}. ${rankItems.value.find(r => r.key === k).name}`)
+          .join(' | ')
+      : 'Chưa xếp thứ tự'
+    formBody.append('Q2: Thứ tự ưu tiên', rankLines)
+    
+    // Q3: Checklist
+    const checkLines = checkItems.value
+      .filter(it => formData.value.checklist[it.key].checked)
+      .map(it => {
+        const note = formData.value.checklist[it.key].note.trim()
+        return `${it.label}${note ? ` — ${note}` : ''}`
+      })
+      .join(' | ') || 'Chưa chọn mục nào'
+    formBody.append('Q3: Cách quản lý thời gian', checkLines)
+    
+    // Q4: Barriers
+    const q4 = formData.value.q4.filter(v => v.trim()).join(' | ') || 'Chưa nhập'
+    formBody.append('Q4: Điều ngăn cản', q4)
+    
+    // Q5: Solutions
+    const q5 = formData.value.q5.filter(v => v.trim()).join(' | ') || 'Chưa nhập'
+    formBody.append('Q5: Hướng khắc phục', q5)
 
-const resetForm = () => {
-  formData.value = {
-    hoten: '',
-    tuoi: null,
-    wheel: {
-      ngu: 8,
-      cv: 8,
-      giadinh: 3,
-      canhan: 3,
-      khac: 2,
-    },
-    rankOrder: [],
-    checklist: {
-      plan: { checked: false, note: '' },
-      todo: { checked: false, note: '' },
-      priority: { checked: false, note: '' },
-      focus: { checked: false, note: '' },
-      review: { checked: false, note: '' },
-      other: { checked: false, note: '' },
-    },
-    q4: ['', '', ''],
-    q5: ['', '', ''],
+    // Send to Formspree
+    const response = await fetch('https://formspree.io/f/xykrrwyy', {
+      method: 'POST',
+      body: formBody,
+    })
+
+    if (response.ok) {
+      submitMessage.value = '✅ Cảm ơn! Câu trả lời của bạn đã được gửi thành công.'
+      submitStatus.value = 'success'
+      
+      // Reset form after success
+      setTimeout(() => {
+        formData.value = {
+          hoten: '',
+          tuoi: null,
+          wheel: {
+            ngu: 8,
+            cv: 8,
+            giadinh: 3,
+            canhan: 3,
+            khac: 2,
+          },
+          rankOrder: [],
+          checklist: {
+            plan: { checked: false, note: '' },
+            todo: { checked: false, note: '' },
+            priority: { checked: false, note: '' },
+            focus: { checked: false, note: '' },
+            review: { checked: false, note: '' },
+            other: { checked: false, note: '' },
+          },
+          q4: ['', '', ''],
+          q5: ['', '', ''],
+        }
+        submitMessage.value = ''
+        scrollTo('form-panel')
+      }, 3000)
+    } else {
+      submitMessage.value = '❌ Có lỗi khi gửi form. Vui lòng thử lại.'
+      submitStatus.value = 'error'
+    }
+  } catch (error) {
+    console.error('Error:', error)
+    submitMessage.value = '❌ Lỗi kết nối. Vui lòng kiểm tra internet và thử lại.'
+    submitStatus.value = 'error'
+  } finally {
+    isSubmitting.value = false
   }
-  showResult.value = false
-  scrollTo('form-panel')
 }
 </script>
 
@@ -663,9 +673,14 @@ h1.title .accent {
   box-shadow: 0 8px 20px -8px rgba(15, 53, 53, 0.55);
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
   transform: translateY(-2px);
   box-shadow: 0 12px 24px -8px rgba(15, 53, 53, 0.6);
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn-ghost {
@@ -1106,8 +1121,41 @@ form {
 
 .submit-row {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   margin: 8px 0 0;
+}
+
+.submit-message {
+  padding: 12px 18px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  animation: slideIn 0.3s ease;
+}
+
+.submit-message.success {
+  background: #E6EEE9;
+  color: #1d5252;
+  border: 1px solid #2e6e6e;
+}
+
+.submit-message.error {
+  background: #F4DCD2;
+  color: #c1743a;
+  border: 1px solid #c1743a;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Quote */
@@ -1234,24 +1282,6 @@ footer {
   padding: 34px 0 50px;
   color: var(--ink-soft);
   font-size: 12.5px;
-}
-
-/* Result panel */
-.result-summary {
-  font-size: 14px;
-  color: var(--ink);
-  line-height: 1.7;
-}
-
-.result-summary b {
-  color: var(--teal-800);
-}
-
-.result-actions {
-  display: flex;
-  gap: 12px;
-  margin-top: 18px;
-  flex-wrap: wrap;
 }
 
 @media (max-width: 640px) {
